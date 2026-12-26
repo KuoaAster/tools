@@ -1,0 +1,898 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#05080d">
+<title>赛博地图 · 多层编辑器</title>
+<style>
+  :root{
+    --bg:#05080d;
+    --road:#35e07f;
+    --accent:#52d8ff;
+    --portal:#c77dff;
+    --text:#b8ffe0;
+    --dim:#3d8f74;
+    --panel:rgba(7,13,21,.90);
+    --border:rgba(53,224,127,.32);
+    --danger:#ff6b6b;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{
+    margin:0;padding:0;height:100%;width:100%;
+    background:var(--bg);color:var(--text);
+    font-family:"Cascadia Mono","Consolas","Menlo","SF Mono","DejaVu Sans Mono",monospace;
+    overflow:hidden;overscroll-behavior:none;
+    -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;
+  }
+  #map{position:fixed;inset:0;display:block;touch-action:none;cursor:crosshair;}
+  #scanlines{
+    position:fixed;inset:0;pointer-events:none;z-index:5;
+    background:repeating-linear-gradient(0deg,rgba(0,0,0,0) 0,rgba(0,0,0,0) 2px,rgba(0,0,0,.13) 3px);
+    opacity:.2;
+  }
+  #vignette{
+    position:fixed;inset:0;pointer-events:none;z-index:5;
+    background:radial-gradient(ellipse at center,rgba(0,0,0,0) 55%,rgba(0,0,0,.5) 100%);
+  }
+
+  /* ---- 顶部 HUD ---- */
+  #hud{
+    position:fixed;top:0;left:0;right:0;z-index:10;
+    display:flex;flex-direction:column;gap:7px;
+    padding:calc(10px + env(safe-area-inset-top)) 12px 14px;
+    background:linear-gradient(180deg,rgba(4,8,14,.94),rgba(4,8,14,.6) 80%,rgba(4,8,14,0));
+    pointer-events:none;font-size:13px;letter-spacing:.5px;
+  }
+  #hud .top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;}
+  #hud .brand{color:var(--road);white-space:nowrap;}
+  #hud .brand b{color:var(--accent);font-weight:normal;}
+  #hud .stats{color:var(--dim);font-size:11px;text-align:right;line-height:1.55;white-space:nowrap;}
+  #hud .stats #toolLabel{color:var(--accent);}
+  #hud button{
+    pointer-events:auto;background:transparent;border:1px solid var(--border);
+    color:var(--road);font-family:inherit;font-size:12px;padding:4px 9px;
+    border-radius:3px;cursor:pointer;letter-spacing:.5px;
+  }
+  #hud button:active{background:rgba(53,224,127,.16);}
+  #hud .layers{display:flex;align-items:center;justify-content:center;gap:6px;flex-wrap:wrap;}
+  #hud .layers button{padding:6px 10px;}
+  #deleteLayer{color:var(--danger);border-color:rgba(255,107,107,.4);}
+  #layerSelect{
+    pointer-events:auto;background:#04070b;border:1px solid var(--border);
+    color:var(--accent);font-family:inherit;font-size:14px;padding:7px 10px;
+    border-radius:3px;outline:none;min-width:130px;letter-spacing:.5px;
+  }
+  #layerSelect option{background:#0a1018;color:var(--text);}
+
+  /* ---- 底部工具栏 ---- */
+  #toolbar{
+    position:fixed;left:0;right:0;bottom:0;z-index:15;
+    background:linear-gradient(0deg,rgba(4,8,14,.97),rgba(4,8,14,.85));
+    border-top:1px solid var(--border);
+    box-shadow:0 -6px 24px rgba(0,0,0,.5);
+    padding:8px 8px calc(8px + env(safe-area-inset-bottom));
+    display:flex;flex-direction:column;gap:8px;
+  }
+  #toolbar .tools{display:flex;gap:6px;align-items:center;}
+  #toolbar .spacer{flex:1;}
+  .toolbtn{
+    background:transparent;border:1px solid var(--border);border-radius:4px;
+    color:var(--text);font-family:inherit;font-size:12px;padding:6px 10px;
+    cursor:pointer;letter-spacing:.5px;white-space:nowrap;
+  }
+  .toolbtn:active{filter:brightness(1.3);}
+  #markerTool{color:var(--accent);}
+  #clearMarkers{color:var(--danger);border-color:rgba(255,107,107,.35);}
+  .toolbtn.active{background:rgba(53,224,127,.18);border-color:var(--road);color:var(--road);}
+  #markerTool.active{background:rgba(82,216,255,.15);border-color:var(--accent);color:var(--accent);}
+
+  .palette{display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px;}
+  .palette::-webkit-scrollbar{height:0;}
+  .sym{
+    flex:0 0 auto;min-width:42px;height:42px;font-size:20px;line-height:1;
+    display:flex;align-items:center;justify-content:center;
+    background:transparent;border:1px solid var(--border);border-radius:4px;
+    color:var(--road);font-family:inherit;cursor:pointer;
+  }
+  .sym:active{filter:brightness(1.3);}
+  .sym.active{background:rgba(53,224,127,.2);border-color:var(--road);}
+  .sym.eraser{color:var(--danger);border-color:rgba(255,107,107,.4);font-size:18px;}
+  .sym.eraser.active{background:rgba(255,107,107,.18);border-color:var(--danger);}
+
+  .colorwrap{
+    flex:0 0 auto;width:34px;height:34px;border:1px solid var(--border);border-radius:4px;
+    display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:pointer;
+  }
+  .colorwrap:active{border-color:var(--road);}
+  #colorInput{width:100%;height:100%;border:none;padding:0;margin:0;background:none;cursor:pointer;-webkit-appearance:none;appearance:none;}
+  #colorInput::-webkit-color-swatch-wrapper{padding:0;}
+  #colorInput::-webkit-color-swatch{border:none;border-radius:0;}
+  #colorInput::-moz-color-swatch{border:none;border-radius:0;}
+  #iconBtn.active{background:rgba(82,216,255,.15);border-color:var(--accent);color:var(--accent);}
+  #styleLabel{color:var(--dim);font-size:11px;letter-spacing:.5px;white-space:nowrap;}
+
+  /* ---- 对话框 ---- */
+  #dialog{
+    position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);
+    z-index:20;width:min(340px,calc(100vw - 32px));
+    background:var(--panel);border:1px solid var(--border);border-radius:4px;padding:16px;
+    box-shadow:0 0 28px rgba(0,0,0,.75);
+    display:flex;flex-direction:column;gap:10px;
+  }
+  #dialog.hidden{display:none;}
+  #dialog h2{margin:0;font-size:14px;color:var(--accent);font-weight:normal;letter-spacing:1px;}
+  #dialog .coord{color:var(--dim);font-size:11px;margin-top:-4px;}
+  #dialog input{
+    width:100%;background:#04070b;border:1px solid var(--border);
+    color:var(--text);font-family:inherit;font-size:15px;padding:10px 11px;
+    border-radius:3px;outline:none;
+  }
+  #dialog input:focus{border-color:var(--accent);}
+  #dialog .field{display:flex;align-items:center;gap:8px;}
+  #dialog .flabel{color:var(--dim);font-size:12px;flex:0 0 auto;}
+  #dialog select{
+    flex:1;background:#04070b;border:1px solid var(--border);color:var(--text);
+    font-family:inherit;font-size:14px;padding:8px;border-radius:3px;outline:none;
+  }
+  #dialog .row{display:flex;gap:8px;justify-content:flex-end;align-items:center;}
+  #dialog .sep{flex:1;}
+  #dialog button{
+    background:transparent;border:1px solid var(--border);color:var(--text);
+    font-family:inherit;font-size:13px;padding:7px 13px;border-radius:3px;cursor:pointer;
+  }
+  #dialog button.primary{border-color:var(--road);color:var(--road);}
+  #dialog button.danger{border-color:var(--danger);color:var(--danger);}
+  #dialog button:active{filter:brightness(1.35);}
+</style>
+</head>
+<body>
+<canvas id="map"></canvas>
+<div id="scanlines"></div>
+<div id="vignette"></div>
+
+<header id="hud">
+  <div class="top">
+    <div class="brand">◢ <b>CYBER</b>·MAP ◣</div>
+    <div class="stats">
+      <div id="coord">X 0 · Y 0 · Z 1.0</div>
+      <div>符号 <span id="symCount">0</span> · 标记 <span id="count">0</span></div>
+      <div id="toolLabel">工具 ┼</div>
+      <div id="styleLabel"></div>
+    </div>
+  </div>
+  <div class="layers">
+    <select id="layerSelect" title="切换图层"></select>
+    <button id="renameLayer" title="重命名当前图层">✎ 改名</button>
+    <button id="deleteLayer" title="删除当前图层">✕ 删除</button>
+    <button id="addLayer" title="新建图层">+ 图层</button>
+  </div>
+</header>
+
+<footer id="toolbar">
+  <div class="tools">
+    <button id="markerTool" class="toolbtn" title="标记模式：点击添加/编辑图钉">📍 标记</button>
+    <label class="colorwrap" title="标记颜色"><input type="color" id="colorInput" value="#52d8ff"></label>
+    <button id="iconBtn" class="toolbtn" title="导入自定义图钉图标">🖼 图标</button>
+    <span class="spacer"></span>
+    <button id="clearSymbols" class="toolbtn" title="清除当前图层所有符号">清空符号</button>
+    <button id="clearMarkers" class="toolbtn" title="清除当前图层所有标记">清空标记</button>
+    <input type="file" id="iconFile" accept="image/*" style="display:none">
+  </div>
+  <div class="palette" id="palette">
+    <button class="sym" data-sym="┼">┼</button>
+    <button class="sym" data-sym="│">│</button>
+    <button class="sym" data-sym="─">─</button>
+    <button class="sym" data-sym="┌">┌</button>
+    <button class="sym" data-sym="┐">┐</button>
+    <button class="sym" data-sym="└">└</button>
+    <button class="sym" data-sym="┘">┘</button>
+    <button class="sym" data-sym="╋">╋</button>
+    <button class="sym" data-sym="⊤">⊤</button>
+    <button class="sym" data-sym="⊥">⊥</button>
+    <button class="sym" data-sym="⊢">⊢</button>
+    <button class="sym" data-sym="⊣">⊣</button>
+    <button class="sym eraser" data-eraser="1" title="橡皮擦">⌫</button>
+  </div>
+</footer>
+
+<div id="dialog" class="hidden">
+  <h2 id="dlgTitle">新增标记</h2>
+  <div class="coord" id="dlgCoord"></div>
+  <input id="nameInput" type="text" placeholder="地点名称，如：奶茶店" maxlength="20" enterkeyhint="done">
+  <div class="field">
+    <span class="flabel">跳转</span>
+    <select id="targetSelect"><option value="">无（普通标记）</option></select>
+  </div>
+  <div class="row">
+    <button id="delBtn" class="danger" style="display:none">删除</button>
+    <span class="sep"></span>
+    <button id="cancelBtn">取消</button>
+    <button id="saveBtn" class="primary">保存</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  /* ---------- 常量 ---------- */
+  var KEY = "cybermap_layers_data_v2";           // 沿用旧存档，不丢数据
+  var KEY_COLOR = "cybermap.markerColor.v1";
+  var KEY_ICON  = "cybermap.markerIcon.v1";
+  var MIN = 6, MAX = 120;                        // 缩放上下限
+  var ICON = 24;                                 // 自定义图标边长
+  var FONT = '"Cascadia Mono",Consolas,"Menlo",monospace';
+
+  /* ---------- 抓 DOM ---------- */
+  var canvas = document.getElementById("map");
+  var ctx = canvas.getContext("2d");
+  var coordEl    = document.getElementById("coord");
+  var symCountEl = document.getElementById("symCount");
+  var countEl    = document.getElementById("count");
+  var toolLabel  = document.getElementById("toolLabel");
+  var styleLabel = document.getElementById("styleLabel");
+  var layerSelect   = document.getElementById("layerSelect");
+  var addLayerBtn   = document.getElementById("addLayer");
+  var renameLayerBtn= document.getElementById("renameLayer");
+  var deleteLayerBtn= document.getElementById("deleteLayer");
+  var dialog     = document.getElementById("dialog");
+  var dlgTitle   = document.getElementById("dlgTitle");
+  var dlgCoord   = document.getElementById("dlgCoord");
+  var nameInput  = document.getElementById("nameInput");
+  var targetSelect = document.getElementById("targetSelect");
+  var saveBtn    = document.getElementById("saveBtn");
+  var delBtn     = document.getElementById("delBtn");
+  var cancelBtn  = document.getElementById("cancelBtn");
+  var markerTool = document.getElementById("markerTool");
+  var clearSymbolsBtn = document.getElementById("clearSymbols");
+  var clearMarkersBtn = document.getElementById("clearMarkers");
+  var colorInput = document.getElementById("colorInput");
+  var iconBtn    = document.getElementById("iconBtn");
+  var iconFile   = document.getElementById("iconFile");
+
+  /* ---------- 状态 ---------- */
+  var mapData = load();
+  var W = 0, H = 0;                 // 屏幕尺寸（直接用 CSS 像素，不搞 DPR 那套）
+  var cam = { x: 0, y: 0 };         // 相机对准的世界坐标
+  var scale = 36;                   // 一格 = 多少像素
+  var tool = { type: "symbol", char: "┼" };
+  var expanded = null;              // 当前展开气泡的标记
+  var editing = null;               // 正在编辑的标记
+  var markerColor = safeGet(KEY_COLOR) || "#52d8ff";
+  var markerIcon  = safeGet(KEY_ICON)  || null;
+  var iconImages = {};              // dataUrl -> Image 对象
+
+  var pointers = new Map();         // 正在按着的手指
+  var pinch = null;                 // 双指缩放起点信息
+  var tapInfo = null;               // 单指点按信息（判断是点击还是拖动）
+
+  /* ---------- 存取档案 ---------- */
+  function safeGet(k){ try{ return localStorage.getItem(k); }catch(e){ return null; } }
+  function load(){
+    var d = null;
+    try{
+      var raw = localStorage.getItem(KEY);
+      if(raw) d = JSON.parse(raw);
+    }catch(e){ d = null; }
+    if(d && d.layers && typeof d.layers === "object"){
+      // 简单清洗一下，保证每个图层字段齐全
+      for(var id in d.layers){
+        if(!d.layers.hasOwnProperty(id)) continue;
+        var L = d.layers[id];
+        if(typeof L.name !== "string" || !L.name) L.name = (id === "layer_1" ? "地表" : "图层");
+        if(!L.symbols || typeof L.symbols !== "object" || Array.isArray(L.symbols)) L.symbols = {};
+        if(!Array.isArray(L.markers)) L.markers = [];
+      }
+      var ids = Object.keys(d.layers);
+      if(!ids.length){
+        d.layers["layer_1"] = { name:"地表", symbols:{}, markers:[] };
+        d.currentLayerId = "layer_1";
+      } else if(!d.layers[d.currentLayerId]){
+        d.currentLayerId = ids[0];
+      }
+      return d;
+    }
+    return { currentLayerId:"layer_1", layers:{ "layer_1":{ name:"地表", symbols:{}, markers:[] } } };
+  }
+  function save(){
+    try{ localStorage.setItem(KEY, JSON.stringify(mapData)); }
+    catch(e){ alert("本地存储空间不足，数据可能没保存上。"); }
+  }
+  var saveTimer = null;
+  function scheduleSave(){
+    if(saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(function(){ saveTimer = null; save(); }, 400);
+  }
+
+  /* ---------- 图层小工具 ---------- */
+  function layer(){ return mapData.layers[mapData.currentLayerId]; }
+  function key(x,y){ return x + "," + y; }
+  function getCell(x,y){ return layer().symbols[key(x,y)] || null; }
+  function isPortal(m){ return !!(m.targetLayer && mapData.layers[m.targetLayer]); }
+
+  /* ---------- 渲染 ---------- */
+  // 每帧完整重绘：背景 -> 网格 -> 符号 -> 标记。没有任何缓存、没有 RAF 调度。
+  function render(){
+    ctx.fillStyle = "#05080d";
+    ctx.fillRect(0, 0, W, H);
+
+    drawGrid();
+    drawSymbols();
+    drawMarkers();
+
+    // 更新 HUD 文字
+    coordEl.textContent = "X " + cam.x.toFixed(0) + " · Y " + cam.y.toFixed(0) + " · Z " + scale.toFixed(1);
+    symCountEl.textContent = Object.keys(layer().symbols).length;
+    countEl.textContent = layer().markers.length;
+  }
+
+  // 画网格：老老实实用 for 循环画竖线和横线
+  function drawGrid(){
+    var s = scale;
+    var ox = W/2 - cam.x * s;               // 世界(0,0) 落在屏幕上的位置
+    var oy = H/2 - cam.y * s;
+    var gx0 = Math.floor(cam.x - (W/2)/s);  // 可见的第一根竖线
+    var gx1 = Math.ceil(cam.x + (W/2)/s);
+    var gy0 = Math.floor(cam.y - (H/2)/s);
+    var gy1 = Math.ceil(cam.y + (H/2)/s);
+
+    ctx.strokeStyle = "rgba(80,200,170,.06)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for(var gx = gx0; gx <= gx1; gx++){
+      var px = Math.round(ox + gx * s) + 0.5;
+      ctx.moveTo(px, 0); ctx.lineTo(px, H);
+    }
+    for(var gy = gy0; gy <= gy1; gy++){
+      var py = Math.round(oy + gy * s) + 0.5;
+      ctx.moveTo(0, py); ctx.lineTo(W, py);
+    }
+    ctx.stroke();
+  }
+
+  // 画符号：一个 for 循环 + fillText，符号永远画在格子正中央
+  function drawSymbols(){
+    var s = scale;
+    var x0 = Math.floor(cam.x - (W/2)/s) - 1;
+    var x1 = Math.floor(cam.x + (W/2)/s) + 1;
+    var y0 = Math.floor(cam.y - (H/2)/s) - 1;
+    var y1 = Math.floor(cam.y + (H/2)/s) + 1;
+
+    ctx.fillStyle = "#35e07f";
+    ctx.textAlign = "center";      // 水平居中（关键）
+    ctx.textBaseline = "middle";   // 垂直居中（关键）
+    ctx.font = Math.round(s * 0.7) + "px " + FONT;
+
+    var syms = layer().symbols;
+    for(var k in syms){
+      if(!syms.hasOwnProperty(k)) continue;
+      var i = k.indexOf(",");
+      var wx = parseInt(k.slice(0, i), 10);
+      var wy = parseInt(k.slice(i + 1), 10);
+      if(wx < x0 || wx > x1 || wy < y0 || wy > y1) continue;   // 屏幕外不画
+      // 格子中心 = (wx + 0.5) * s，换算成屏幕坐标
+      var px = (wx + 0.5 - cam.x) * s + W/2;
+      var py = (wy + 0.5 - cam.y) * s + H/2;
+      ctx.fillText(syms[k], px, py);
+    }
+  }
+
+  // 画所有标记（含图钉气泡和传送门）
+  function drawMarkers(){
+    var ms = layer().markers;
+    for(var i = 0; i < ms.length; i++) drawMarker(ms[i]);
+  }
+
+  function markerFont(){ return Math.max(12, Math.min(18, scale * 0.6)); }
+
+  // 计算一个标记的几何位置（气泡、图钉、跳转按钮等）
+  function markerGeom(m){
+    var cx = (m.x + 0.5 - cam.x) * scale + W/2;
+    var cy = (m.y + 0.5 - cam.y) * scale + H/2;
+    var fs = markerFont();
+    ctx.font = fs + "px " + FONT;
+    var tw = ctx.measureText(m.name || "").width;
+    var portal = isPortal(m);
+    var btnText = portal ? ("前往: " + mapData.layers[m.targetLayer].name) : "";
+    var btnW = portal ? ctx.measureText(btnText).width : 0;
+    var bw = Math.max(tw, btnW) + 16;
+    var nameH = fs + 8;
+    var btnH = portal ? (fs + 10) : 0;
+    var bh = nameH + btnH;
+    var bottom = cy - scale * 0.32;      // 气泡底边（贴着图钉头顶）
+    var tipY = cy + scale * 0.42;        // 气泡下方小尖尖
+    return {
+      cx:cx, cy:cy, fs:fs, bw:bw, bh:bh,
+      bx:cx - bw/2, by:bottom - bh, bottom:bottom, tipY:tipY,
+      portal:portal, btnText:btnText, btnY: portal ? (bottom - bh + nameH) : null, btnH:btnH
+    };
+  }
+
+  function drawMarker(m){
+    var g = markerGeom(m);
+    var col = m.color || "#52d8ff";
+    var img = m.icon ? getIcon(m.icon) : null;
+    var ready = img && img.complete && img.naturalWidth > 0;
+    var isExp = (m === expanded);
+    var r = Math.max(4, Math.min(8, scale * 0.14));   // 图钉小圆点半径
+
+    if(isExp){
+      // 图钉和小尖尖之间的竖线
+      ctx.strokeStyle = col; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(g.cx, g.bottom); ctx.lineTo(g.cx, g.tipY); ctx.stroke();
+      // 图钉头：有自定义图标就画图标，否则画小圆点
+      if(ready) ctx.drawImage(img, g.cx - ICON/2, g.bottom - ICON/2, ICON, ICON);
+      else { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(g.cx, g.bottom, r, 0, 6.28); ctx.fill(); }
+      // 气泡
+      roundRect(g.bx, g.by, g.bw, g.bh, 3);
+      ctx.fillStyle = "rgba(6,14,22,.94)"; ctx.fill();
+      ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.stroke();
+      // 名称
+      ctx.fillStyle = "#eafcff";
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillText(m.name, g.cx, g.by + 4 + g.fs/2);
+      // 跳转按钮
+      if(g.portal){
+        ctx.strokeStyle = "rgba(199,125,255,.5)"; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(g.bx + 6, g.btnY); ctx.lineTo(g.bx + g.bw - 6, g.btnY); ctx.stroke();
+        ctx.fillStyle = "#e6c8ff";
+        ctx.fillText("[ " + g.btnText + " ]", g.cx, g.btnY + g.btnH/2);
+      }
+    } else {
+      // 收起状态：只画一个图钉
+      if(ready) ctx.drawImage(img, g.cx - ICON/2, g.cy - ICON/2, ICON, ICON);
+      else {
+        ctx.fillStyle = col;
+        ctx.beginPath(); ctx.arc(g.cx, g.cy, r, 0, 6.28); ctx.fill();
+        ctx.strokeStyle = "rgba(255,255,255,.25)"; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(g.cx, g.cy, r + 2.5, 0, 6.28); ctx.stroke();
+      }
+    }
+
+    // 传送门画一个简单圆环表示可跳转（无任何发光 shadowBlur）
+    if(g.portal){
+      ctx.strokeStyle = "rgba(199,125,255,.6)"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(g.cx, isExp ? g.bottom : g.cy, r + 6, 0, 6.28); ctx.stroke();
+    }
+  }
+
+  // 圆角矩形（用 arcTo 画，简单直接）
+  function roundRect(x, y, w, h, r){
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  // 点是否落在标记上（收起状态按圆，展开状态按整个气泡范围）
+  function markerHit(m, px, py){
+    var g = markerGeom(m);
+    if(m === expanded){
+      return px >= g.bx - 6 && px <= g.bx + g.bw + 6 && py >= g.by - 6 && py <= g.tipY + 6;
+    }
+    var r = Math.max(16, scale * 0.5, ICON/2 + 4);
+    var dx = px - g.cx, dy = py - g.cy;
+    return dx * dx + dy * dy <= r * r;
+  }
+  function portalButtonHit(m, px, py){
+    if(m !== expanded) return false;
+    var g = markerGeom(m);
+    if(!g.portal || g.btnY === null) return false;
+    return px >= g.bx && px <= g.bx + g.bw && py >= g.btnY && py <= g.btnY + g.btnH;
+  }
+
+  /* ---------- 自定义图标 ---------- */
+  function getIcon(dataUrl){
+    var img = iconImages[dataUrl];
+    if(!img){
+      img = new Image();
+      img.onload = function(){ render(); };
+      img.src = dataUrl;
+      iconImages[dataUrl] = img;
+    }
+    return img;
+  }
+  function updateIconButton(){
+    iconBtn.textContent = markerIcon ? "✕ 图标" : "🖼 图标";
+    iconBtn.classList.toggle("active", !!markerIcon);
+  }
+  function updateStyleLabel(){
+    var hasIcon = !!markerIcon;
+    var isDefault = markerColor.toLowerCase() === "#52d8ff";
+    if(!hasIcon && isDefault){ styleLabel.innerHTML = ""; styleLabel.style.display = "none"; return; }
+    var html = "";
+    if(hasIcon) html += '<span style="color:var(--accent)">🖼 自定义图标</span> ';
+    if(!isDefault) html += '<span style="display:inline-block;width:9px;height:9px;background:' + markerColor + ';border:1px solid rgba(255,255,255,.45);border-radius:2px;vertical-align:-1px;"></span> ' + markerColor.toUpperCase();
+    styleLabel.innerHTML = html;
+    styleLabel.style.display = "";
+  }
+  function handleIconFile(file){
+    if(!file) return;
+    if(!file.type || file.type.indexOf("image/") !== 0){ alert("请选择图片文件"); return; }
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function(){
+      // 把图标压成 64x64 存起来
+      var S = 64;
+      var c = document.createElement("canvas");
+      c.width = S; c.height = S;
+      var cc = c.getContext("2d");
+      var k = Math.max(S / img.naturalWidth, S / img.naturalHeight);
+      cc.drawImage(img, (S - img.naturalWidth * k) / 2, (S - img.naturalHeight * k) / 2, img.naturalWidth * k, img.naturalHeight * k);
+      var dataUrl = c.toDataURL("image/png");
+      URL.revokeObjectURL(url);
+      markerIcon = dataUrl;
+      try{ localStorage.setItem(KEY_ICON, markerIcon); }catch(e){}
+      updateIconButton();
+      updateStyleLabel();
+    };
+    img.onerror = function(){ URL.revokeObjectURL(url); alert("图片读取失败，请换一张试试"); };
+    img.src = url;
+  }
+
+  /* ---------- 触控交互 ---------- */
+  function clamp(v, a, b){ return v < a ? a : (v > b ? b : v); }
+  function pinchDist(){
+    var pts = Array.from(pointers.values());
+    return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+  }
+
+  canvas.addEventListener("pointerdown", function(e){
+    e.preventDefault();
+    try{ canvas.setPointerCapture(e.pointerId); }catch(err){}
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if(pointers.size === 1){
+      // 第一根手指：记录点按信息，准备区分“点一下”还是“拖动”
+      tapInfo = { x: e.clientX, y: e.clientY, t: performance.now(), moved: false };
+    } else if(pointers.size === 2){
+      // 第二根手指落下：开始双指缩放
+      tapInfo = null;
+      if(expanded){ expanded = null; }
+      pinch = { d: pinchDist(), s: scale };
+    }
+    render();
+  });
+
+  window.addEventListener("pointermove", function(e){
+    if(!pointers.has(e.pointerId)) return;
+    var prev = pointers.get(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if(pointers.size === 1){
+      // 单指拖动地图
+      cam.x -= (e.clientX - prev.x) / scale;
+      cam.y -= (e.clientY - prev.y) / scale;
+      if(tapInfo && !tapInfo.moved && Math.hypot(e.clientX - tapInfo.x, e.clientY - tapInfo.y) > 7){
+        tapInfo.moved = true;
+        if(expanded){ expanded = null; }
+      }
+      render();
+    } else if(pointers.size === 2 && pinch){
+      // 双指缩放：保持两指中点下的世界点不动
+      var pts = Array.from(pointers.values());
+      var d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      var mx = (pts[0].x + pts[1].x) / 2;
+      var my = (pts[0].y + pts[1].y) / 2;
+      var wx = cam.x + (mx - W/2) / scale;   // 缩放前中点对应的世界坐标
+      var wy = cam.y + (my - H/2) / scale;
+      scale = clamp(pinch.s * (d / pinch.d), MIN, MAX);
+      cam.x = wx - (mx - W/2) / scale;       // 缩放后让那个世界点仍留在中点
+      cam.y = wy - (my - H/2) / scale;
+      render();
+    }
+  });
+
+  function onUp(e){
+    pointers.delete(e.pointerId);
+    if(pointers.size < 2) pinch = null;
+    if(pointers.size === 0){
+      // 所有手指都抬起，如果几乎没动且时间短，就当成“点一下”
+      if(tapInfo && !tapInfo.moved && (performance.now() - tapInfo.t) < 500){
+        handleTap(tapInfo.x, tapInfo.y);
+      }
+      tapInfo = null;
+    }
+    render();
+  }
+  window.addEventListener("pointerup", onUp);
+  window.addEventListener("pointercancel", onUp);
+  canvas.addEventListener("contextmenu", function(e){ e.preventDefault(); });
+
+  /* ---------- 点按处理 ---------- */
+  function handleTap(px, py){
+    var gx = Math.floor(cam.x + (px - W/2) / scale);
+    var gy = Math.floor(cam.y + (py - H/2) / scale);
+
+    if(tool.type === "symbol"){
+      layer().symbols[key(gx, gy)] = tool.char;
+      scheduleSave();
+      render();
+    }
+    else if(tool.type === "eraser"){
+      delete layer().symbols[key(gx, gy)];
+      scheduleSave();
+      render();
+    }
+    else {
+      // 标记模式：先看有没有点中已有标记
+      var ms = layer().markers;
+      for(var i = ms.length - 1; i >= 0; i--){
+        if(markerHit(ms[i], px, py)){
+          if(ms[i] === expanded){
+            if(portalButtonHit(ms[i], px, py)) switchLayer(ms[i].targetLayer);
+            else openDialog(ms[i], false);
+          } else {
+            expanded = ms[i];
+            render();
+          }
+          return;
+        }
+      }
+      if(expanded){ expanded = null; render(); return; }
+      // 没点中：新建标记
+      var existing = null;
+      for(var j = 0; j < ms.length; j++){
+        if(ms[j].x === gx && ms[j].y === gy){ existing = ms[j]; break; }
+      }
+      openDialog(existing || { x: gx, y: gy, name: "" }, !existing);
+    }
+  }
+
+  /* ---------- 工具切换 ---------- */
+  function setTool(t){
+    tool = t;
+    if(expanded){ expanded = null; render(); }
+    updateToolbar();
+  }
+  function updateToolbar(){
+    var btns = document.querySelectorAll(".sym");
+    for(var i = 0; i < btns.length; i++){
+      var b = btns[i];
+      var on;
+      if(b.dataset.eraser) on = (tool.type === "eraser");
+      else on = (tool.type === "symbol" && tool.char === b.dataset.sym);
+      b.classList.toggle("active", on);
+    }
+    markerTool.classList.toggle("active", tool.type === "marker");
+    toolLabel.textContent = tool.type === "marker" ? "工具 标记"
+      : tool.type === "eraser" ? "工具 橡皮擦"
+      : "工具 " + tool.char;
+    canvas.style.cursor = tool.type === "marker" ? "grab" : "crosshair";
+  }
+
+  var symButtons = document.querySelectorAll(".sym");
+  for(var bi = 0; bi < symButtons.length; bi++){
+    (function(b){
+      b.addEventListener("click", function(){
+        if(b.dataset.eraser) setTool({ type: "eraser" });
+        else setTool({ type: "symbol", char: b.dataset.sym });
+      });
+    })(symButtons[bi]);
+  }
+  markerTool.addEventListener("click", function(){ setTool({ type: "marker" }); });
+
+  /* ---------- 图层管理 ---------- */
+  function switchLayer(id){
+    if(!mapData.layers[id] || id === mapData.currentLayerId) return;
+    mapData.currentLayerId = id;
+    expanded = null;
+    closeDialog();
+    save();
+    layerSelect.value = id;
+    render();
+  }
+  function populateLayerSelect(){
+    layerSelect.innerHTML = "";
+    for(var id in mapData.layers){
+      if(!mapData.layers.hasOwnProperty(id)) continue;
+      var o = document.createElement("option");
+      o.value = id;
+      o.textContent = mapData.layers[id].name;
+      layerSelect.appendChild(o);
+    }
+    layerSelect.value = mapData.currentLayerId;
+  }
+  function nextLayerId(){
+    var max = 0;
+    for(var id in mapData.layers){
+      if(!mapData.layers.hasOwnProperty(id)) continue;
+      var m = id.match(/^layer_(\d+)$/);
+      if(m){ var v = parseInt(m[1], 10); if(v > max) max = v; }
+    }
+    return "layer_" + (max + 1);
+  }
+  function addLayer(){
+    var def = "图层 " + (Object.keys(mapData.layers).length + 1);
+    var name = prompt("新图层名称：", def);
+    if(name === null) return;
+    name = name.trim() || def;
+    mapData.layers[nextLayerId()] = { name: name, symbols: {}, markers: [] };
+    mapData.currentLayerId = Object.keys(mapData.layers).pop();
+    expanded = null;
+    closeDialog();
+    save();
+    populateLayerSelect();
+    render();
+  }
+  function renameLayer(){
+    var L = layer();
+    var name = prompt("重命名图层：", L.name);
+    if(name === null) return;
+    name = name.trim();
+    if(!name){ alert("名称不能为空"); return; }
+    L.name = name;
+    for(var i = 0; i < layerSelect.options.length; i++){
+      if(layerSelect.options[i].value === mapData.currentLayerId){
+        layerSelect.options[i].textContent = name;
+        break;
+      }
+    }
+    scheduleSave();
+    render();
+  }
+  function deleteLayer(){
+    var ids = Object.keys(mapData.layers);
+    if(ids.length <= 1){ alert("至少保留一个图层"); return; }
+    var id = mapData.currentLayerId;
+    var nm = mapData.layers[id].name;
+    if(!confirm("确定删除图层「" + nm + "」？该图层内所有符号与标记将一并删除。")) return;
+    delete mapData.layers[id];
+    // 清理其它图层指向本层的传送门
+    for(var lid in mapData.layers){
+      if(!mapData.layers.hasOwnProperty(lid)) continue;
+      var arr = mapData.layers[lid].markers;
+      for(var i = 0; i < arr.length; i++){
+        if(arr[i].targetLayer === id) delete arr[i].targetLayer;
+      }
+    }
+    mapData.currentLayerId = Object.keys(mapData.layers)[0];
+    expanded = null;
+    closeDialog();
+    scheduleSave();
+    populateLayerSelect();
+    render();
+  }
+  layerSelect.addEventListener("change", function(){ switchLayer(layerSelect.value); });
+  renameLayerBtn.addEventListener("click", renameLayer);
+  deleteLayerBtn.addEventListener("click", deleteLayer);
+  addLayerBtn.addEventListener("click", addLayer);
+
+  /* ---------- 标记对话框 ---------- */
+  function populateTargetSelect(){
+    targetSelect.innerHTML = "";
+    var opt = document.createElement("option");
+    opt.value = ""; opt.textContent = "无（普通标记）";
+    targetSelect.appendChild(opt);
+    for(var id in mapData.layers){
+      if(!mapData.layers.hasOwnProperty(id) || id === mapData.currentLayerId) continue;
+      var o = document.createElement("option");
+      o.value = id; o.textContent = mapData.layers[id].name;
+      targetSelect.appendChild(o);
+    }
+  }
+  function openDialog(m, isNew){
+    editing = m;
+    dlgTitle.textContent = m.name ? "编辑标记" : "新增标记";
+    dlgCoord.textContent = "X " + m.x + " · Y " + m.y;
+    nameInput.value = m.name || "";
+    delBtn.style.display = m.name ? "" : "none";
+    populateTargetSelect();
+    targetSelect.value = m.targetLayer || "";
+    dialog.classList.remove("hidden");
+    setTimeout(function(){ nameInput.focus(); }, 60);
+  }
+  function closeDialog(){
+    dialog.classList.add("hidden");
+    editing = null;
+  }
+  function saveDialog(){
+    if(!editing) return;
+    var name = nameInput.value.trim();
+    if(!name){ nameInput.focus(); return; }
+    var tl = targetSelect.value || null;
+    if(editing.name){
+      editing.name = name;
+      if(tl) editing.targetLayer = tl; else delete editing.targetLayer;
+    } else {
+      var nm = { x: editing.x, y: editing.y, name: name, color: markerColor };
+      if(markerIcon) nm.icon = markerIcon;
+      if(tl) nm.targetLayer = tl;
+      layer().markers.push(nm);
+    }
+    scheduleSave();
+    closeDialog();
+    render();
+  }
+  function delDialog(){
+    if(!editing) return;
+    var ms = layer().markers;
+    for(var i = 0; i < ms.length; i++){
+      if(ms[i] === editing){ ms.splice(i, 1); break; }
+    }
+    if(editing === expanded) expanded = null;
+    scheduleSave();
+    closeDialog();
+    render();
+  }
+  saveBtn.addEventListener("click", saveDialog);
+  delBtn.addEventListener("click", delDialog);
+  cancelBtn.addEventListener("click", closeDialog);
+  nameInput.addEventListener("keydown", function(e){
+    if(e.key === "Enter"){ e.preventDefault(); saveDialog(); }
+    else if(e.key === "Escape"){ closeDialog(); }
+  });
+
+  /* ---------- 清空 ---------- */
+  clearSymbolsBtn.addEventListener("click", function(){
+    var n = Object.keys(layer().symbols).length;
+    if(n === 0) return;
+    if(confirm("确定要清除当前图层全部 " + n + " 个符号吗？")){
+      layer().symbols = {};
+      scheduleSave();
+      render();
+    }
+  });
+  clearMarkersBtn.addEventListener("click", function(){
+    var n = layer().markers.length;
+    if(n === 0) return;
+    if(confirm("确定要清除当前图层全部 " + n + " 个标记吗？")){
+      layer().markers = [];
+      expanded = null;
+      scheduleSave();
+      render();
+    }
+  });
+
+  /* ---------- 颜色 & 图标 ---------- */
+  colorInput.addEventListener("input", function(){
+    markerColor = colorInput.value;
+    try{ localStorage.setItem(KEY_COLOR, markerColor); }catch(e){}
+    updateStyleLabel();
+  });
+  iconBtn.addEventListener("click", function(){
+    if(markerIcon){
+      markerIcon = null;
+      try{ localStorage.removeItem(KEY_ICON); }catch(e){}
+      updateIconButton();
+      updateStyleLabel();
+    } else {
+      iconFile.click();
+    }
+  });
+  iconFile.addEventListener("change", function(){
+    var f = iconFile.files && iconFile.files[0];
+    if(f) handleIconFile(f);
+    iconFile.value = "";
+  });
+
+  /* ---------- 尺寸 ---------- */
+  // 直接按 CSS 像素设置画布，不做任何 DPR 矩阵变换
+  function resize(){
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = W;
+    canvas.height = H;
+    canvas.style.width = W + "px";
+    canvas.style.height = H + "px";
+    render();
+  }
+  window.addEventListener("resize", resize);
+  window.addEventListener("orientationchange", resize);
+  if(window.visualViewport) window.visualViewport.addEventListener("resize", resize);
+
+  /* ---------- 启动 ---------- */
+  colorInput.value = markerColor;
+  updateIconButton();
+  updateStyleLabel();
+  populateLayerSelect();
+  updateToolbar();
+  resize();
+})();
+</script>
+</body>
+</html>
